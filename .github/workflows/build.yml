@@ -1,0 +1,152 @@
+# Compila Don-Key Bass en macOS (universal), Windows x64 (/MT) y Linux x64,
+# ejecuta las pruebas unitarias y pluginval (nivel 10), genera instaladores
+# (.pkg, .exe, .deb) y publica automáticamente un Release en GitHub al crear un tag v*.
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macOS
+            tests: ./build/DonKeyBassTests_artefacts/Release/DonKeyBassTests
+            pluginval_zip: pluginval_macOS.zip
+            pluginval: ./pluginval.app/Contents/MacOS/pluginval
+          - os: windows-2022
+            name: Windows-x64
+            tests: ./build/DonKeyBassTests_artefacts/Release/DonKeyBassTests.exe
+            pluginval_zip: pluginval_Windows.zip
+            pluginval: ./pluginval.exe
+          - os: ubuntu-24.04
+            name: Linux-x64
+            tests: ./build/DonKeyBassTests_artefacts/Release/DonKeyBassTests
+            pluginval_zip: pluginval_Linux.zip
+            pluginval: xvfb-run -a ./pluginval
+
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Dependencias (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config dpkg-dev xvfb \
+            libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxi-dev \
+            libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configurar
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -B build -G "Visual Studio 17 2022" -A x64
+          else
+            cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          fi
+
+      - name: Compilar
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Pruebas Unitarias
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ${{ matrix.tests }}
+          else
+            ${{ matrix.tests }}
+          fi
+
+      - name: pluginval (nivel 10)
+        shell: bash
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/${{ matrix.pluginval_zip }}"
+          unzip -oq pv.zip
+          ${{ matrix.pluginval }} --strictness-level 10 --skip-gui-tests --timeout-ms 600000 \
+            --validate "build/DonKeyBass_artefacts/Release/VST3/Don-Key Bass.vst3"
+
+      - name: Instalador .pkg (macOS Universal)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          chmod +x installer/mac/make-mac-pkg.sh
+          installer/mac/make-mac-pkg.sh build
+          ls -lh dist
+
+      - name: Instalador .exe (Windows x64 Inno Setup)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          VERSION=$(sed -nE 's/^project\(DonKeyBass VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress; fi
+          "$ISCC" //Q "//DAppVersion=$VERSION" \
+            "//DSourceDir=$GITHUB_WORKSPACE\\build\\DonKeyBass_artefacts\\Release\\VST3" \
+            "//DMidiDir=$GITHUB_WORKSPACE\\Resources\\MIDI" \
+            "//DOutputDir=$GITHUB_WORKSPACE\\dist" \
+            installer/DonKeyBass.iss
+          ls -lh dist
+
+      - name: Paquete .deb (Linux x64)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x tools/make-deb.sh
+          tools/make-deb.sh build
+          dpkg-deb --info dist/don-key-bass_*_amd64.deb
+
+      - name: Artefacto VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Don-Key-Bass-${{ matrix.name }}-VST3
+          path: build/DonKeyBass_artefacts/Release/VST3/
+
+      - name: Artefacto Instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: Don-Key-Bass-${{ matrix.name }}-Installer
+          path: |
+            dist/*.pkg
+            dist/*.exe
+            dist/*.deb
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Preparar archivos de Release
+        run: |
+          mkdir -p release-files
+          cp artifacts/Don-Key-Bass-macOS-Installer/*.pkg release-files/
+          cp artifacts/Don-Key-Bass-Windows-x64-Installer/*.exe release-files/
+          cp artifacts/Don-Key-Bass-Linux-x64-Installer/*.deb release-files/
+          (cd Resources && zip -r "$GITHUB_WORKSPACE/release-files/Don-Key-Bass-MIDI-Patterns-12-Genres.zip" MIDI)
+          ls -lh release-files
+
+      - name: Publicar GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-files/*
