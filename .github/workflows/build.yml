@@ -67,10 +67,12 @@ jobs:
       - name: Pruebas Unitarias
         shell: bash
         run: |
+          TEST_BIN=$(find build -type f \( -name "DonKeyBassTests" -o -name "DonKeyBassTests.exe" \) | head -n 1)
+          echo "Running $TEST_BIN"
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a ${{ matrix.tests }}
+            xvfb-run -a "$TEST_BIN"
           else
-            ${{ matrix.tests }}
+            "$TEST_BIN"
           fi
 
       - name: pluginval (nivel 10)
