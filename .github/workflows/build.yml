@@ -64,16 +64,35 @@ jobs:
         shell: bash
         run: cmake --build build --config Release --parallel 4
 
-      - name: Pruebas Unitarias
+      - name: Pruebas Unitarias (Linux/macOS)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          TEST_BIN=$(find build -type f \( -name "DonKeyBassTests" -o -name "DonKeyBassTests.exe" \) | head -n 1)
+          TEST_BIN=$(find build -type f -name "DonKeyBassTests" | head -n 1)
           echo "Running $TEST_BIN"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a "$TEST_BIN"
           else
             "$TEST_BIN"
           fi
+
+      - name: Pruebas Unitarias (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build -Recurse -Filter "DonKeyBassTests.exe" | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "Running $exe"
+          & $exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host ("Exit code: 0x{0:X}" -f $LASTEXITCODE)
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vspath = & $vswhere -latest -property installationPath
+              $dumpbin = Get-ChildItem -Path "$vspath\VC\Tools\MSVC" -Recurse -Filter "dumpbin.exe" | Select-Object -First 1 -ExpandProperty FullName
+              if ($dumpbin) { & $dumpbin /dependents $exe }
+            }
+            exit $LASTEXITCODE
+          }
 
       - name: pluginval (nivel 10)
         shell: bash
