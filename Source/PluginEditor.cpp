@@ -484,8 +484,8 @@ void DonKeyBassAudioProcessorEditor::resized()
     bottomStrip.removeFromLeft (6);
     fretboardVis.setBounds (bottomStrip);
 
-    // 2. Top Bass Showcase Hero (44% del espacio restante)
-    const int heroH = std::max (195, static_cast<int> (area.getHeight() * 0.44f));
+    // 2. Top Bass Showcase Hero (47% del espacio restante)
+    const int heroH = std::max (210, static_cast<int> (area.getHeight() * 0.47f));
     auto heroArea = area.removeFromTop (heroH).reduced (8, 5);
     bassHero.setBounds (heroArea);
 

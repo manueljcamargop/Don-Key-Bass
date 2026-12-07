@@ -61,6 +61,13 @@ set(DKB_PLUGIN_SOURCES
     ${DKB_UI_SOURCES}
     Source/PluginProcessor.cpp)
 
+juce_add_binary_data(DonKeyBassData
+    HEADER_NAME DonKeyBassData.h
+    NAMESPACE DonKeyBassData
+    SOURCES
+        Resources/Images/bass_hero.png
+        Resources/Images/wood_backdrop.jpg)
+
 set(DKB_DEFINITIONS
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
@@ -73,6 +80,7 @@ target_compile_definitions(DonKeyBass PRIVATE ${DKB_DEFINITIONS})
 
 target_link_libraries(DonKeyBass
     PRIVATE
+        DonKeyBassData
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -99,6 +107,7 @@ if(DKB_BUILD_TESTS)
 
     target_link_libraries(DonKeyBassTests
         PRIVATE
+            DonKeyBassData
             juce::juce_audio_utils
             juce::juce_dsp
         PUBLIC

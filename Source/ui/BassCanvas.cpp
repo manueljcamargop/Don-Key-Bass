@@ -1,5 +1,6 @@
 #include "BassCanvas.h"
 #include "Theme.h"
+#include "DonKeyBassData.h"
 #include <algorithm>
 #include <cmath>
 
@@ -8,6 +9,8 @@ namespace dkb
 
 namespace
 {
+    constexpr int kShadowPadPx = 22;
+
     juce::String midiNoteToName (int midi)
     {
         static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
@@ -17,16 +20,43 @@ namespace
 
     void drawScrew (juce::Graphics& g, float cx, float cy, float r)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillEllipse (cx - r + 0.8f, cy - r + 1.0f, r * 2.0f, r * 2.0f);
+        // Avellanado oscuro en la madera
+        g.setColour (juce::Colours::black.withAlpha (0.68f));
+        g.fillEllipse (cx - r * 1.18f, cy - r * 1.18f, r * 2.36f, r * 2.36f);
 
-        juce::ColourGradient grad (juce::Colour (0xff6a6a70), cx - r * 0.5f, cy - r * 0.5f,
-                                   juce::Colour (0xff1c1c20), cx + r * 0.6f, cy + r * 0.6f, true);
+        // Sombra desplazada de la cabeza del tornillo
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillEllipse (cx - r + 0.7f, cy - r + 0.9f, r * 2.0f, r * 2.0f);
+
+        // Cabeza metálica cepillada
+        juce::ColourGradient grad (juce::Colour (0xff8a8e96), cx - r * 0.45f, cy - r * 0.55f,
+                                   juce::Colour (0xff232529), cx + r * 0.65f, cy + r * 0.65f, true);
+        grad.addColour (0.45, juce::Colour (0xff52555c));
         g.setGradientFill (grad);
         g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
 
-        g.setColour (juce::Colour (0xff121214));
-        g.drawLine (cx - r * 0.55f, cy - r * 0.35f, cx + r * 0.55f, cy + r * 0.35f, 1.3f);
+        g.setColour (juce::Colours::white.withAlpha (0.28f));
+        g.drawEllipse (cx - r + 0.4f, cy - r + 0.4f, (r - 0.4f) * 2.0f, (r - 0.4f) * 2.0f, 0.7f);
+
+        // Ranura Phillips realista
+        g.setColour (juce::Colour (0xff121316));
+        g.drawLine (cx - r * 0.52f, cy - r * 0.30f, cx + r * 0.52f, cy + r * 0.30f, 1.3f);
+        g.drawLine (cx - r * 0.28f, cy + r * 0.48f, cx + r * 0.28f, cy - r * 0.48f, 1.1f);
+    }
+
+    void drawMiniPickupScrew (juce::Graphics& g, float cx, float cy, float r)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.70f));
+        g.fillEllipse (cx - r * 1.2f, cy - r * 1.2f, r * 2.4f, r * 2.4f);
+
+        juce::ColourGradient sg (juce::Colour (0xffd5d8de), cx - r * 0.4f, cy - r * 0.4f,
+                                 juce::Colour (0xff494c54), cx + r * 0.6f, cy + r * 0.6f, true);
+        g.setGradientFill (sg);
+        g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+
+        g.setColour (juce::Colour (0xff1b1c20));
+        g.drawLine (cx - r * 0.55f, cy, cx + r * 0.55f, cy, 0.9f);
+        g.drawLine (cx, cy - r * 0.55f, cx, cy + r * 0.55f, 0.9f);
     }
 } // namespace
 
@@ -38,19 +68,115 @@ BassHeroCanvas::BassHeroCanvas (DonKeyBassAudioProcessor& proc)
     : processor (proc)
 {
     setRepaintsOnMouseActivity (true);
+
+    bassSrcImg = juce::ImageCache::getFromMemory (DonKeyBassData::bass_hero_png,
+                                                  DonKeyBassData::bass_hero_pngSize);
+    woodSrcImg = juce::ImageCache::getFromMemory (DonKeyBassData::wood_backdrop_jpg,
+                                                  DonKeyBassData::wood_backdrop_jpgSize);
+}
+
+void BassHeroCanvas::resized()
+{
+    rebuildScaledAssets();
+}
+
+void BassHeroCanvas::rebuildScaledAssets()
+{
+    if (bassSrcImg.isNull() || getWidth() <= 0 || getHeight() <= 0)
+        return;
+
+    const auto m = computeMetrics();
+    const auto targetRect = m.bassRect.toNearestInt();
+    if (targetRect.getWidth() <= 4 || targetRect.getHeight() <= 4)
+        return;
+
+    if (targetRect == cachedBassBounds && cachedBassImg.isValid() && cachedShadowImg.isValid())
+        return;
+
+    cachedBassBounds = targetRect;
+
+    // Pre-escalar el bajo a 2x para máxima nitidez Retina / HiDPI
+    const int hiW = targetRect.getWidth() * 2;
+    const int hiH = targetRect.getHeight() * 2;
+    cachedBassImg = juce::Image (juce::Image::ARGB, hiW, hiH, true);
+    {
+        juce::Graphics bg (cachedBassImg);
+        bg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        bg.drawImage (bassSrcImg, 0, 0, hiW, hiH,
+                      0, 0, bassSrcImg.getWidth(), bassSrcImg.getHeight());
+    }
+
+    // Generar sombra suave de estudio cacheada alrededor del contorno real del bajo
+    const int shW = targetRect.getWidth() + kShadowPadPx * 2;
+    const int shH = targetRect.getHeight() + kShadowPadPx * 2;
+    juce::Image tmp1x (juce::Image::ARGB, targetRect.getWidth(), targetRect.getHeight(), true);
+    {
+        juce::Graphics tg (tmp1x);
+        tg.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        tg.drawImage (bassSrcImg, 0, 0, targetRect.getWidth(), targetRect.getHeight(),
+                      0, 0, bassSrcImg.getWidth(), bassSrcImg.getHeight());
+    }
+
+    cachedShadowImg = juce::Image (juce::Image::ARGB, shW, shH, true);
+    {
+        juce::Graphics sg (cachedShadowImg);
+        juce::DropShadow ds (juce::Colours::black.withAlpha (0.72f), 15, { 4, 8 });
+        ds.drawForImage (sg, tmp1x);
+    }
 }
 
 BassHeroCanvas::LayoutMetrics BassHeroCanvas::computeMetrics() const noexcept
 {
-    const float w = static_cast<float> (getWidth());
-    const float h = static_cast<float> (getHeight());
+    const auto inner = getLocalBounds().toFloat().reduced (6.0f);
+    const auto avail = inner.reduced (16.0f, 5.0f);
+
+    const float srcAspect = (bassSrcImg.isValid() && bassSrcImg.getHeight() > 0)
+        ? static_cast<float> (bassSrcImg.getWidth()) / static_cast<float> (bassSrcImg.getHeight())
+        : (1362.0f / 429.0f);
+
+    float drawH = avail.getHeight();
+    float drawW = drawH * srcAspect;
+    if (drawW > avail.getWidth())
+    {
+        drawW = avail.getWidth();
+        drawH = drawW / srcAspect;
+    }
+
+    const juce::Rectangle<float> bassRect (avail.getCentreX() - drawW * 0.5f,
+                                           avail.getCentreY() - drawH * 0.5f,
+                                           drawW, drawH);
 
     LayoutMetrics m;
-    m.bridgeX    = w * 0.135f;
-    m.nutX       = w * 0.775f;
-    m.neckJoinX  = w * 0.365f;
-    m.stringTopY = h * 0.355f;
-    m.stringBotY = h * 0.645f;
+    m.bassRect  = bassRect;
+    // Coordenadas UV calibradas píxel a píxel sobre Resources/Images/bass_hero.png (1362x429)
+    m.bridgeX   = bassRect.getX() + 0.07416f * bassRect.getWidth();
+    m.nutX      = bassRect.getX() + 0.79772f * bassRect.getWidth();
+    m.neckJoinX = bassRect.getX() + 0.29369f * bassRect.getWidth();
+
+    static constexpr std::array<float, kNumStrings> kSaddleUvs { 0.40559f, 0.44872f, 0.49184f, 0.53497f, 0.57809f };
+    static constexpr std::array<float, kNumStrings> kNutUvs    { 0.43590f, 0.46037f, 0.48485f, 0.50932f, 0.53380f };
+    static constexpr std::array<float, kNumStrings> kPostX     { 0.83480f, 0.87225f, 0.91189f, 0.94861f, 0.85683f };
+    static constexpr std::array<float, kNumStrings> kPostY     { 0.41492f, 0.43823f, 0.45921f, 0.47786f, 0.55478f };
+
+    for (int s = 0; s < kNumStrings; ++s)
+    {
+        const auto idx = static_cast<size_t> (s);
+        m.saddleY[idx] = bassRect.getY() + kSaddleUvs[idx] * bassRect.getHeight();
+        m.nutY[idx]    = bassRect.getY() + kNutUvs[idx]    * bassRect.getHeight();
+        m.postX[idx]   = bassRect.getX() + kPostX[idx]     * bassRect.getWidth();
+        m.postY[idx]   = bassRect.getY() + kPostY[idx]     * bassRect.getHeight();
+    }
+
+    static constexpr std::array<float, kMaxFrets + 1> kFretUvs {
+        0.79772f, 0.75698f, 0.71953f, 0.68502f, 0.65125f, 0.62041f,
+        0.59104f, 0.56314f, 0.53671f, 0.51175f, 0.48825f, 0.46623f,
+        0.44493f, 0.42584f, 0.40675f, 0.38987f, 0.37225f, 0.35683f,
+        0.34214f, 0.32819f, 0.31498f, 0.30250f, 0.29369f, 0.28150f, 0.27000f
+    };
+
+    for (int f = 0; f <= kMaxFrets; ++f)
+        m.fretXs[static_cast<size_t> (f)] = bassRect.getX() + kFretUvs[static_cast<size_t> (f)] * bassRect.getWidth();
+
     return m;
 }
 
@@ -66,60 +192,74 @@ float BassHeroCanvas::LayoutMetrics::xToMm (float x, float scaleMm) const noexce
     return norm * scaleMm;
 }
 
-float BassHeroCanvas::LayoutMetrics::stringY (int s) const noexcept
+float BassHeroCanvas::LayoutMetrics::stringY (int s, float x) const noexcept
 {
-    // Cuerda 0 (B0 grave) arriba, cuerda 4 (G2 aguda) abajo
-    const float t = static_cast<float> (s) / static_cast<float> (kNumStrings - 1);
-    return stringTopY + t * (stringBotY - stringTopY);
+    const auto idx = static_cast<size_t> (std::clamp (s, 0, kNumStrings - 1));
+    if (x <= bridgeX)
+        return saddleY[idx];
+    if (x <= nutX)
+    {
+        const float t = (x - bridgeX) / std::max (1.0f, nutX - bridgeX);
+        return saddleY[idx] + t * (nutY[idx] - saddleY[idx]);
+    }
+    const float t = std::clamp ((x - nutX) / std::max (1.0f, postX[idx] - nutX), 0.0f, 1.0f);
+    return nutY[idx] + t * (postY[idx] - nutY[idx]);
+}
+
+float BassHeroCanvas::LayoutMetrics::fretX (int fret) const noexcept
+{
+    return fretXs[static_cast<size_t> (std::clamp (fret, 0, kMaxFrets))];
+}
+
+int BassHeroCanvas::LayoutMetrics::xToNearestFret (float x) const noexcept
+{
+    if (x >= nutX - 4.0f || x < fretXs[kMaxFrets])
+        return 0;
+
+    for (int f = 1; f <= kMaxFrets; ++f)
+    {
+        if (x >= fretXs[static_cast<size_t> (f)])
+            return f;
+    }
+    return kMaxFrets;
 }
 
 void BassHeroCanvas::drawWoodBackdrop (juce::Graphics& g, juce::Rectangle<float> r) const
 {
-    // Marco exterior oscuro de madera
+    // Marco exterior oscuro de madera de estudio
     g.setColour (theme::col::woodFrame);
     g.fillRoundedRectangle (r, 4.0f);
 
     const auto inner = r.reduced (5.0f);
 
-    // Degradado base nogal/madera cálida de estudio
-    juce::ColourGradient woodGrad (theme::col::woodLight, inner.getX(), inner.getY(),
-                                   theme::col::woodDark,  inner.getX(), inner.getBottom(), false);
-    woodGrad.addColour (0.35, theme::col::woodMid);
-    woodGrad.addColour (0.72, theme::col::woodLight.darker (0.28f));
-    g.setGradientFill (woodGrad);
-    g.fillRoundedRectangle (inner, 2.0f);
-
-    // Vetas horizontales sutiles deterministas
     g.saveState();
     g.reduceClipRegion (inner.toNearestInt());
-    for (int i = 0; i < 36; ++i)
-    {
-        const float y = inner.getY() + (static_cast<float> (i) / 36.0f) * inner.getHeight();
-        const float wave = std::sin (static_cast<float> (i) * 0.7f) * 2.5f;
-        const bool darkLine = (i % 3 == 0);
-        g.setColour ((darkLine ? theme::col::woodDark : theme::col::woodLight)
-                         .withAlpha (darkLine ? 0.16f : 0.09f));
 
-        juce::Path grain;
-        grain.startNewSubPath (inner.getX(), y);
-        grain.cubicTo (inner.getX() + inner.getWidth() * 0.33f, y + wave,
-                       inner.getX() + inner.getWidth() * 0.66f, y - wave,
-                       inner.getRight(), y + wave * 0.5f);
-        g.strokePath (grain, juce::PathStrokeType (1.4f + static_cast<float> (i % 3) * 0.6f));
+    if (woodSrcImg.isValid())
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (woodSrcImg, inner, juce::RectanglePlacement::fillDestination);
+    }
+    else
+    {
+        juce::ColourGradient woodGrad (theme::col::woodLight, inner.getX(), inner.getY(),
+                                       theme::col::woodDark,  inner.getX(), inner.getBottom(), false);
+        g.setGradientFill (woodGrad);
+        g.fillRect (inner);
     }
 
-    // Viñeta cálida en bordes
+    // Viñeta cálida sutil para fundir el tablero con el chasis oscuro del plugin
     juce::ColourGradient vig (juce::Colours::transparentBlack, inner.getCentreX(), inner.getCentreY(),
-                              juce::Colours::black.withAlpha (0.42f), inner.getX(), inner.getY(), true);
+                              juce::Colours::black.withAlpha (0.45f), inner.getX(), inner.getY(), true);
     g.setGradientFill (vig);
     g.fillRect (inner);
     g.restoreState();
 
     // Borde biselado interior
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (juce::Colours::black.withAlpha (0.72f));
     g.drawRoundedRectangle (inner, 2.0f, 1.5f);
 
-    // 4 tornillos metálicos en las esquinas (como en el diseño de referencia)
+    // 4 tornillos metálicos realistas en las esquinas
     const float inset = 13.0f;
     drawScrew (g, inner.getX() + inset,     inner.getY() + inset,      4.8f);
     drawScrew (g, inner.getRight() - inset, inner.getY() + inset,      4.8f);
@@ -127,315 +267,43 @@ void BassHeroCanvas::drawWoodBackdrop (juce::Graphics& g, juce::Rectangle<float>
     drawScrew (g, inner.getRight() - inset, inner.getBottom() - inset, 4.8f);
 }
 
-void BassHeroCanvas::drawBassBody (juce::Graphics& g, const LayoutMetrics& m) const
+void BassHeroCanvas::drawBassPhoto (juce::Graphics& g, const LayoutMetrics& m) const
 {
-    const float h   = static_cast<float> (getHeight());
-    const float cy  = (m.stringTopY + m.stringBotY) * 0.5f;
-    const float bx0 = m.bridgeX - 66.0f;
-    const float bx1 = m.neckJoinX + 34.0f;
-    const float bw  = bx1 - bx0;
-    const float bh  = h * 0.80f;
-    const float by0 = cy - bh * 0.50f;
-
-    // Silueta auténtica de Fender Jazz Bass (cintura asimétrica offset + cuerno superior largo)
-    juce::Path body;
-    body.startNewSubPath (bx0 + bw * 0.04f, cy);
-    // Borde superior trasero -> curva superior -> cuerno superior largo
-    body.cubicTo (bx0 + bw * 0.02f, by0 + bh * 0.10f,
-                  bx0 + bw * 0.24f, by0 - bh * 0.03f,
-                  bx0 + bw * 0.48f, by0 + bh * 0.04f);
-    body.cubicTo (bx0 + bw * 0.68f, by0 + bh * 0.10f,
-                  bx0 + bw * 0.88f, by0 + bh * 0.05f,
-                  bx0 + bw * 0.99f, by0 + bh * 0.15f);
-    // Punta del cuerno superior -> cutaway superior hacia el mástil
-    body.cubicTo (bx0 + bw * 1.03f, by0 + bh * 0.23f,
-                  bx0 + bw * 0.86f, by0 + bh * 0.27f,
-                  m.neckJoinX,      m.stringTopY - 8.0f);
-    // Unión mástil
-    body.lineTo (m.neckJoinX, m.stringBotY + 8.0f);
-    // Cutaway inferior -> cuerno inferior más corto (offset Jazz Bass)
-    body.cubicTo (bx0 + bw * 0.82f, by0 + bh * 0.72f,
-                  bx0 + bw * 0.91f, by0 + bh * 0.79f,
-                  bx0 + bw * 0.84f, by0 + bh * 0.87f);
-    // Cintura offset inferior -> curva trasera inferior
-    body.cubicTo (bx0 + bw * 0.70f, by0 + bh * 0.98f,
-                  bx0 + bw * 0.42f, by0 + bh * 0.97f,
-                  bx0 + bw * 0.20f, by0 + bh * 0.95f);
-    body.cubicTo (bx0 + bw * 0.03f, by0 + bh * 0.91f,
-                  bx0 + bw * 0.02f, by0 + bh * 0.72f,
-                  bx0 + bw * 0.04f, cy);
-    body.closeSubPath();
-
-    // Sombra profunda sobre el tablero de madera
-    g.saveState();
-    g.setColour (juce::Colours::black.withAlpha (0.58f));
-    g.fillPath (body, juce::AffineTransform::translation (4.0f, 8.0f));
-    g.restoreState();
-
-    // Pintura 3-Tone Sunburst (miel central -> siena -> borde tabaco negro)
-    juce::ColourGradient burst (theme::col::burstCenter, bx0 + bw * 0.36f, cy - 6.0f,
-                                theme::col::burstEdge,   bx0 + bw * 0.38f, by0 - 4.0f, true);
-    burst.addColour (0.42, theme::col::burstCenter.darker (0.12f));
-    burst.addColour (0.72, theme::col::burstMid);
-    burst.addColour (0.93, theme::col::burstEdge);
-    g.setGradientFill (burst);
-    g.fillPath (body);
-
-    // Borde oscuro brillante del sunburst
-    g.setColour (juce::Colour (0xff0d0604));
-    g.strokePath (body, juce::PathStrokeType (2.2f));
-
-    // Reflejo glossy superior del barniz poliuretano
-    g.saveState();
-    g.reduceClipRegion (body);
-    juce::ColourGradient gloss (juce::Colours::white.withAlpha (0.20f), bx0 + bw * 0.25f, by0 + 4.0f,
-                                juce::Colours::transparentWhite,        bx0 + bw * 0.25f, cy, false);
-    g.setGradientFill (gloss);
-    g.fillEllipse (bx0 + bw * 0.08f, by0 + 4.0f, bw * 0.65f, bh * 0.26f);
-
-    // Golpeador (Pickguard) estilo Tortoiseshell rojo-marrón clásico Jazz Bass
-    juce::Path pg;
-    pg.startNewSubPath (m.bridgeX + 54.0f, m.stringTopY - 20.0f);
-    pg.cubicTo (bx0 + bw * 0.64f, by0 + bh * 0.14f,
-                bx0 + bw * 0.88f, by0 + bh * 0.12f,
-                bx0 + bw * 0.94f, by0 + bh * 0.18f);
-    pg.cubicTo (bx0 + bw * 0.85f, by0 + bh * 0.25f,
-                m.neckJoinX + 4.0f, m.stringTopY - 8.0f,
-                m.neckJoinX + 4.0f, m.stringBotY + 12.0f);
-    pg.cubicTo (bx0 + bw * 0.82f, by0 + bh * 0.72f,
-                bx0 + bw * 0.78f, by0 + bh * 0.78f,
-                bx0 + bw * 0.66f, by0 + bh * 0.76f);
-    pg.cubicTo (bx0 + bw * 0.56f, by0 + bh * 0.74f,
-                m.bridgeX + 56.0f, m.stringBotY + 24.0f,
-                m.bridgeX + 52.0f, m.stringBotY + 10.0f);
-    pg.closeSubPath();
-
-    juce::ColourGradient tortGrad (theme::col::tortoiseLight, bx0 + bw * 0.60f, by0 + bh * 0.25f,
-                                   theme::col::tortoiseDark,  bx0 + bw * 0.75f, by0 + bh * 0.75f, true);
-    g.setGradientFill (tortGrad);
-    g.fillPath (pg);
-
-    // Motas orgánicas sutiles de carey (tortoiseshell)
-    g.saveState();
-    g.reduceClipRegion (pg);
-    for (int i = 0; i < 18; ++i)
+    if (cachedShadowImg.isValid())
     {
-        const float px = m.bridgeX + 58.0f + static_cast<float> ((i * 29) % 135);
-        const float py = by0 + 26.0f + static_cast<float> ((i * 43) % static_cast<int> (bh * 0.65f));
-        g.setColour ((i % 2 == 0 ? juce::Colour (0xffb84a1e) : juce::Colour (0xff240805)).withAlpha (0.34f));
-        g.fillEllipse (px, py, 12.0f + static_cast<float> (i % 5) * 3.0f, 7.0f + static_cast<float> (i % 4) * 2.0f);
-    }
-    g.restoreState();
-
-    // Borde crema de 3 capas del pickguard
-    g.setColour (juce::Colour (0xffe8e2d5).withAlpha (0.72f));
-    g.strokePath (pg, juce::PathStrokeType (1.2f));
-
-    // Placa cromada curva de controles Jazz Bass + 3 perillas cromadas
-    juce::Path plate;
-    const float plX0 = bx0 + bw * 0.25f;
-    const float plY0 = by0 + bh * 0.85f;
-    const float plX1 = bx0 + bw * 0.63f;
-    const float plY1 = by0 + bh * 0.73f;
-    plate.startNewSubPath (plX0, plY0 - 8.0f);
-    plate.quadraticTo ((plX0 + plX1) * 0.5f, (plY0 + plY1) * 0.5f - 10.0f, plX1, plY1 - 7.0f);
-    plate.quadraticTo (plX1 + 10.0f, plY1 + 2.0f, plX1 + 2.0f, plY1 + 11.0f);
-    plate.quadraticTo ((plX0 + plX1) * 0.5f, (plY0 + plY1) * 0.5f + 12.0f, plX0 + 2.0f, plY0 + 10.0f);
-    plate.quadraticTo (plX0 - 9.0f, plY0 + 2.0f, plX0, plY0 - 8.0f);
-    plate.closeSubPath();
-
-    juce::ColourGradient chromeGrad (theme::col::chromeLight, plX0, plY1 - 8.0f,
-                                     theme::col::chromeDark,  plX1, plY0 + 12.0f, false);
-    g.setGradientFill (chromeGrad);
-    g.fillPath (plate);
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.strokePath (plate, juce::PathStrokeType (1.0f));
-
-    // 3 perillas Fender Jazz Bass sobre la placa cromada + jack
-    for (int k = 0; k < 3; ++k)
-    {
-        const float t = 0.22f + static_cast<float> (k) * 0.27f;
-        const float kx = plX0 + (plX1 - plX0) * t;
-        const float ky = plY0 + (plY1 - plY0) * t + 1.0f;
-        const float kr = (k == 2) ? 6.2f : 7.2f;
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.fillEllipse (kx - kr + 1.0f, ky - kr + 1.5f, kr * 2.0f, kr * 2.0f);
-        g.setColour (juce::Colour (0xff202024));
-        g.fillEllipse (kx - kr, ky - kr, kr * 2.0f, kr * 2.0f);
-        g.setColour (theme::col::chromeLight);
-        g.drawEllipse (kx - kr + 1.2f, ky - kr + 1.2f, (kr - 1.2f) * 2.0f, (kr - 1.2f) * 2.0f, 1.0f);
-        g.drawLine (kx, ky, kx + kr * 0.5f, ky - kr * 0.5f, 1.4f);
+        g.drawImageAt (cachedShadowImg,
+                       cachedBassBounds.getX() - kShadowPadPx,
+                       cachedBassBounds.getY() - kShadowPadPx);
     }
 
-    g.restoreState();
-
-    // Puente cromado Fender de 5 silletas
-    const juce::Rectangle<float> bridgeRect (m.bridgeX - 30.0f, m.stringTopY - 12.0f, 34.0f, (m.stringBotY - m.stringTopY) + 24.0f);
-    juce::ColourGradient bridgeGrad (theme::col::chromeLight, bridgeRect.getX(), bridgeRect.getY(),
-                                     theme::col::chromeMid,   bridgeRect.getRight(), bridgeRect.getBottom(), false);
-    g.setGradientFill (bridgeGrad);
-    g.fillRoundedRectangle (bridgeRect, 3.0f);
-    g.setColour (theme::col::chromeDark);
-    g.drawRoundedRectangle (bridgeRect, 3.0f, 1.2f);
-
-    for (int s = 0; s < kNumStrings; ++s)
+    if (cachedBassImg.isValid())
     {
-        const float sy = m.stringY (s);
-        g.setColour (theme::col::chromeDark);
-        g.fillRoundedRectangle (m.bridgeX - 18.0f, sy - 4.0f, 14.0f, 8.0f, 2.0f);
-        g.setColour (theme::col::chromeLight);
-        g.fillRoundedRectangle (m.bridgeX - 15.0f, sy - 3.0f, 10.0f, 6.0f, 1.8f);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (cachedBassImg, m.bassRect, juce::RectanglePlacement::stretchToFit);
+    }
+    else if (bassSrcImg.isValid())
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (bassSrcImg, m.bassRect, juce::RectanglePlacement::stretchToFit);
     }
 }
 
-void BassHeroCanvas::drawNeckAndHeadstock (juce::Graphics& g, const LayoutMetrics& m, const EngineParams& ep) const
+void BassHeroCanvas::drawHeadstockDecalAndFretLights (juce::Graphics& g, const LayoutMetrics& m) const
 {
-    const float scaleMm = ep.scaleLengthMm();
-    const float cy      = (m.stringTopY + m.stringBotY) * 0.5f;
-    const float halfNeckBody = (m.stringBotY - m.stringTopY) * 0.5f + 8.5f;
-    const float halfNeckNut  = (m.stringBotY - m.stringTopY) * 0.5f + 4.0f;
+    // Decal sutil estilo serigrafía vintage sobre la pala de arce
+    const float logoX = m.bassRect.getX() + 0.875f * m.bassRect.getWidth();
+    const float logoY = m.bassRect.getY() + 0.512f * m.bassRect.getHeight();
+    const float logoW = 0.088f * m.bassRect.getWidth();
+    const float fontH = std::max (8.5f, 0.044f * m.bassRect.getHeight());
 
-    // Diapasón de palisandro (rosewood) con ligero estrechamiento hacia la cejuela
-    juce::Path neck;
-    neck.startNewSubPath (m.neckJoinX - 24.0f, cy - halfNeckBody);
-    neck.lineTo (m.nutX, cy - halfNeckNut);
-    neck.lineTo (m.nutX, cy + halfNeckNut);
-    neck.lineTo (m.neckJoinX - 24.0f, cy + halfNeckBody);
-    neck.closeSubPath();
-
-    // Sombra bajo el mástil
-    g.setColour (juce::Colours::black.withAlpha (0.50f));
-    g.fillPath (neck, juce::AffineTransform::translation (0.0f, 6.0f));
-
-    // Palisandro con degradado longitudinal cálido
-    juce::ColourGradient roseGrad (theme::col::rosewood.brighter (0.12f), m.neckJoinX, cy - halfNeckBody,
-                                   theme::col::rosewood.darker (0.28f),   m.neckJoinX, cy + halfNeckBody, false);
-    g.setGradientFill (roseGrad);
-    g.fillPath (neck);
-
-    // Borde de arce (maple) visible en los cantos del mástil
-    g.setColour (theme::col::maple.withAlpha (0.70f));
-    g.drawLine (m.neckJoinX - 24.0f, cy - halfNeckBody, m.nutX, cy - halfNeckNut, 1.8f);
-    g.drawLine (m.neckJoinX - 24.0f, cy + halfNeckBody, m.nutX, cy + halfNeckNut, 1.8f);
-
-    // 24 trastes reales en escala logarítmica 2^(-fret/12)
-    auto fretX = [&] (int fret) -> float
-    {
-        const float distFromBridge = scaleMm * std::pow (2.0f, -static_cast<float> (fret) / 12.0f);
-        return m.mmToX (distFromBridge, scaleMm);
-    };
-
-    const std::array<int, 10> inlayFrets { 3, 5, 7, 9, 12, 15, 17, 19, 21, 24 };
-    for (int f = 1; f <= kMaxFrets; ++f)
-    {
-        const float fx = fretX (f);
-        if (fx < m.neckJoinX - 24.0f)
-            continue;
-
-        const float t = (fx - (m.neckJoinX - 24.0f)) / std::max (1.0f, m.nutX - (m.neckJoinX - 24.0f));
-        const float halfH = halfNeckBody + t * (halfNeckNut - halfNeckBody);
-
-        // Marcadores perlados (dot inlays)
-        if (std::find (inlayFrets.begin(), inlayFrets.end(), f) != inlayFrets.end())
-        {
-            const float prevFx = fretX (f - 1);
-            const float midX = 0.5f * (fx + prevFx);
-            g.setColour (juce::Colour (0xffe8e2d0).withAlpha (0.82f));
-            if (f == 12 || f == 24)
-            {
-                g.fillEllipse (midX - 3.0f, cy - halfH * 0.45f - 3.0f, 6.0f, 6.0f);
-                g.fillEllipse (midX - 3.0f, cy + halfH * 0.45f - 3.0f, 6.0f, 6.0f);
-            }
-            else
-            {
-                g.fillEllipse (midX - 3.2f, cy - 3.2f, 6.4f, 6.4f);
-            }
-        }
-
-        // Alambre de traste plateado
-        g.setColour (theme::col::chromeLight.withAlpha (0.72f));
-        g.drawLine (fx, cy - halfH + 1.0f, fx, cy + halfH - 1.0f, 1.3f);
-    }
-
-    // Cejuela (Nut) color hueso
-    g.setColour (juce::Colour (0xfff2ead9));
-    g.fillRect (m.nutX - 2.0f, cy - halfNeckNut, 4.5f, halfNeckNut * 2.0f);
-
-    // Pala (Headstock) Fender de arce (maple) 4+1
-    const float hx0 = m.nutX + 2.0f;
-    const float hw  = static_cast<float> (getWidth()) - hx0 - 26.0f;
-
-    // Clavijas 4 arriba + 1 abajo (detrás de la pala)
-    auto drawTuner = [&] (float px, float py, bool top)
-    {
-        const float dir = top ? -1.0f : 1.0f;
-        g.setColour (theme::col::chromeMid);
-        g.drawLine (px, py, px, py + dir * 18.0f, 3.5f);
-        juce::ColourGradient keyGrad (theme::col::chromeLight, px - 9.0f, py + dir * 22.0f,
-                                      theme::col::chromeDark,  px + 9.0f, py + dir * 15.0f, false);
-        g.setGradientFill (keyGrad);
-        g.fillEllipse (px - 10.0f, py + dir * 20.0f - 6.0f, 20.0f, 12.0f);
-        g.setColour (theme::col::chromeDark);
-        g.drawEllipse (px - 10.0f, py + dir * 20.0f - 6.0f, 20.0f, 12.0f, 0.9f);
-    };
-
-    for (int t = 0; t < 4; ++t)
-        drawTuner (hx0 + hw * (0.20f + 0.19f * static_cast<float> (t)), cy - halfNeckNut - 2.0f, true);
-    drawTuner (hx0 + hw * 0.42f, cy + halfNeckNut + 4.0f, false);
-
-    juce::Path head;
-    head.startNewSubPath (hx0, cy - halfNeckNut);
-    head.cubicTo (hx0 + hw * 0.14f, cy - halfNeckNut - 16.0f,
-                  hx0 + hw * 0.65f, cy - halfNeckNut - 18.0f,
-                  hx0 + hw * 0.92f, cy - halfNeckNut - 2.0f);
-    head.cubicTo (hx0 + hw * 1.04f, cy + 4.0f,
-                  hx0 + hw * 1.00f, cy + halfNeckNut + 16.0f,
-                  hx0 + hw * 0.78f, cy + halfNeckNut + 14.0f);
-    head.cubicTo (hx0 + hw * 0.56f, cy + halfNeckNut + 12.0f,
-                  hx0 + hw * 0.30f, cy + halfNeckNut + 6.0f,
-                  hx0, cy + halfNeckNut);
-    head.closeSubPath();
-
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillPath (head, juce::AffineTransform::translation (2.0f, 5.0f));
-
-    juce::ColourGradient mapleGrad (theme::col::maple.brighter (0.08f), hx0, cy - 26.0f,
-                                    theme::col::maple.darker (0.22f),   hx0, cy + 32.0f, false);
-    g.setGradientFill (mapleGrad);
-    g.fillPath (head);
-    g.setColour (juce::Colour (0xff7c5c34));
-    g.strokePath (head, juce::PathStrokeType (1.2f));
-
-    // Cuerdas desde la cejuela hasta los 5 postes de afinación en la pala (4 arriba + 1 abajo)
-    for (int t = 0; t < 4; ++t)
-    {
-        const float px = hx0 + hw * (0.20f + 0.19f * static_cast<float> (t));
-        const float py = cy - halfNeckNut + 2.0f + static_cast<float> (t) * 2.5f;
-        const float sy = m.stringY (t);
-        g.setColour (juce::Colour (0xffc8ccd0).withAlpha (0.85f));
-        g.drawLine (m.nutX, sy, px, py, 2.2f - 0.30f * static_cast<float> (t));
-        g.setColour (theme::col::chromeLight);
-        g.fillEllipse (px - 4.0f, py - 4.0f, 8.0f, 8.0f);
-        g.setColour (theme::col::chromeDark);
-        g.drawEllipse (px - 4.0f, py - 4.0f, 8.0f, 8.0f, 1.0f);
-    }
-    {
-        const float px = hx0 + hw * 0.42f;
-        const float py = cy + halfNeckNut - 2.0f;
-        const float sy = m.stringY (4);
-        g.setColour (juce::Colour (0xffc8ccd0).withAlpha (0.85f));
-        g.drawLine (m.nutX, sy, px, py, 1.1f);
-        g.setColour (theme::col::chromeLight);
-        g.fillEllipse (px - 4.0f, py - 4.0f, 8.0f, 8.0f);
-        g.setColour (theme::col::chromeDark);
-        g.drawEllipse (px - 4.0f, py - 4.0f, 8.0f, 8.0f, 1.0f);
-    }
-
-    // Logo sutil en la pala
-    g.setColour (juce::Colour (0xff4e3418).withAlpha (0.72f));
-    g.setFont (theme::makeFont (9.0f, true));
-    g.drawText ("Don-Key V", juce::Rectangle<float> (hx0 + hw * 0.48f, cy - 4.0f, hw * 0.44f, 14.0f),
+    g.saveState();
+    g.addTransform (juce::AffineTransform::rotation (-0.05f, logoX, logoY));
+    g.setFont (theme::makeFont (fontH, true));
+    g.setColour (juce::Colour (0xff2b1a0b).withAlpha (0.78f));
+    g.drawText ("Don-Key V",
+                juce::Rectangle<float> (logoX, logoY, logoW, fontH + 4.0f),
                 juce::Justification::centredLeft, false);
+    g.restoreState();
 
     // Puntos ámbar luminosos de trastes activos en tiempo real
     const auto& vis = processor.getVisualState();
@@ -445,13 +313,15 @@ void BassHeroCanvas::drawNeckAndHeadstock (juce::Graphics& g, const LayoutMetric
         const int   fret = vis.stringFret[static_cast<size_t> (s)].load (std::memory_order_relaxed);
         if (env > 0.02f && fret >= 0)
         {
-            const float fx = (fret == 0) ? (m.nutX - 4.0f) : 0.5f * (fretX (fret) + fretX (fret - 1));
-            const float sy = m.stringY (s);
-            const float rad = 5.5f + 2.5f * std::min (1.0f, env);
-            g.setColour (theme::col::amberGlow.withAlpha (std::min (0.9f, env * 1.4f)));
-            g.fillEllipse (fx - rad * 1.7f, sy - rad * 1.7f, rad * 3.4f, rad * 3.4f);
+            const float fx = (fret == 0)
+                ? (m.nutX - 3.5f)
+                : 0.5f * (m.fretX (fret) + m.fretX (fret - 1));
+            const float sy = m.stringY (s, fx);
+            const float rad = 4.6f + 2.0f * std::min (1.0f, env);
+            g.setColour (theme::col::amberGlow.withAlpha (std::min (0.92f, env * 1.4f)));
+            g.fillEllipse (fx - rad * 1.75f, sy - rad * 1.75f, rad * 3.5f, rad * 3.5f);
             g.setColour (theme::col::amberBright);
-            g.fillEllipse (fx - rad * 0.65f, sy - rad * 0.65f, rad * 1.3f, rad * 1.3f);
+            g.fillEllipse (fx - rad * 0.62f, sy - rad * 0.62f, rad * 1.24f, rad * 1.24f);
         }
     }
 }
@@ -460,93 +330,136 @@ void BassHeroCanvas::drawPickup (juce::Graphics& g, const LayoutMetrics& m, floa
                                  float vol, float scaleMm, bool activeGlow, const juce::String& tag) const
 {
     const float cx = m.mmToX (posMm, scaleMm);
-    const float topY = m.stringTopY - 10.0f;
-    const float botY = m.stringBotY + 10.0f;
+    const float topY = m.stringY (0, cx) - 7.5f;
+    const float botY = m.stringY (kNumStrings - 1, cx) + 7.5f;
     const float puH  = botY - topY;
-    const float alphaDim = (vol < 0.02f) ? 0.42f : 1.0f;
+    const float alphaDim = (vol < 0.02f) ? 0.55f : 1.0f;
 
-    auto drawPolePair = [&] (float px, float sy, float r)
+    auto drawPolePiece = [&] (float px, float py, float r)
     {
-        g.setColour (theme::col::chromeLight.withAlpha (0.9f * alphaDim));
-        g.fillEllipse (px - r, sy - r * 2.1f, r * 2.0f, r * 2.0f);
-        g.fillEllipse (px - r, sy + r * 0.1f, r * 2.0f, r * 2.0f);
+        // Anillo oscuro empotrado alrededor del polo magnético
+        g.setColour (juce::Colours::black.withAlpha (0.85f * alphaDim));
+        g.fillEllipse (px - r - 0.8f, py - r - 0.8f, (r + 0.8f) * 2.0f, (r + 0.8f) * 2.0f);
+
+        // Polo Alnico V metálico cepillado
+        juce::ColourGradient poleGrad (juce::Colour (0xfff2f4f8).withAlpha (alphaDim), px - r * 0.45f, py - r * 0.50f,
+                                       juce::Colour (0xff5d616a).withAlpha (alphaDim), px + r * 0.65f, py + r * 0.65f, true);
+        poleGrad.addColour (0.55, juce::Colour (0xffaeb4be).withAlpha (alphaDim));
+        g.setGradientFill (poleGrad);
+        g.fillEllipse (px - r, py - r, r * 2.0f, r * 2.0f);
+
+        // Destello especular superior izquierdo
+        g.setColour (juce::Colours::white.withAlpha (0.65f * alphaDim));
+        g.fillEllipse (px - r * 0.48f, py - r * 0.52f, r * 0.55f, r * 0.45f);
+    };
+
+    auto drawBobbinShell = [&] (juce::Rectangle<float> r, float cornerR, bool drawEars)
+    {
+        // Sombra suave sobre el golpeador/cuerpo
+        g.setColour (juce::Colours::black.withAlpha (0.62f * alphaDim));
+        g.fillRoundedRectangle (r.translated (2.2f, 3.5f), cornerR + 0.5f);
+
+        if (activeGlow)
+        {
+            g.setColour (theme::col::amberGlow);
+            g.fillRoundedRectangle (r.expanded (3.0f), cornerR + 2.0f);
+        }
+
+        // Orejas laterales con tornillos de montaje (estilo Jazz/Precision real)
+        if (drawEars)
+        {
+            const float earW = r.getWidth() * 0.72f;
+            const float earH = 5.5f;
+            const juce::Rectangle<float> topEar (r.getCentreX() - earW * 0.5f, r.getY() - earH + 2.0f, earW, earH);
+            const juce::Rectangle<float> botEar (r.getCentreX() - earW * 0.5f, r.getBottom() - 2.0f, earW, earH);
+
+            g.setColour (juce::Colours::black.withAlpha (0.55f * alphaDim));
+            g.fillRoundedRectangle (topEar.translated (1.5f, 2.5f), 2.5f);
+            g.fillRoundedRectangle (botEar.translated (1.5f, 2.5f), 2.5f);
+
+            g.setColour (juce::Colour (0xff17171b).withAlpha (alphaDim));
+            g.fillRoundedRectangle (topEar, 2.5f);
+            g.fillRoundedRectangle (botEar, 2.5f);
+
+            drawMiniPickupScrew (g, topEar.getCentreX(), topEar.getY() + 2.2f, 1.8f);
+            drawMiniPickupScrew (g, botEar.getCentreX(), botEar.getBottom() - 2.2f, 1.8f);
+        }
+
+        // Carcasa de plástico ebonita mate con bisel 3D realista
+        juce::ColourGradient shellGrad (juce::Colour (0xff26272c).withAlpha (alphaDim), r.getX(), r.getY(),
+                                        juce::Colour (0xff0e0e11).withAlpha (alphaDim), r.getRight(), r.getBottom(), false);
+        shellGrad.addColour (0.28, juce::Colour (0xff19191d).withAlpha (alphaDim));
+        g.setGradientFill (shellGrad);
+        g.fillRoundedRectangle (r, cornerR);
+
+        // Borde superior iluminado + borde inferior sombreado
+        g.setColour ((activeGlow ? theme::col::amberBright : juce::Colour (0xff4e5058)).withAlpha (0.78f * alphaDim));
+        g.drawRoundedRectangle (r, cornerR, activeGlow ? 1.4f : 0.9f);
     };
 
     if (type == PickupType::PSplitCoil)
     {
-        // Auténtica Fender Precision Split-Coil escalonada (B-E-A hacia mástil, D-G hacia puente)
-        const float halfW = 11.0f;
-        const float splitY = (m.stringY (2) + m.stringY (3)) * 0.5f;
-        const juce::Rectangle<float> upperCoil (cx + 1.0f,  topY, halfW * 1.4f, splitY - topY + 2.0f);
-        const juce::Rectangle<float> lowerCoil (cx - halfW * 1.4f - 1.0f, splitY - 2.0f, halfW * 1.4f, botY - splitY + 2.0f);
+        // Auténtica Fender Precision Split-Coil escalonada
+        const float halfW = 7.6f;
+        const float splitY = 0.5f * (m.stringY (2, cx) + m.stringY (3, cx));
+        const juce::Rectangle<float> upperCoil (cx + 0.8f, topY, halfW * 1.55f, splitY - topY + 2.5f);
+        const juce::Rectangle<float> lowerCoil (cx - halfW * 1.55f - 0.8f, splitY - 2.5f, halfW * 1.55f, botY - splitY + 2.5f);
 
-        if (activeGlow)
-        {
-            g.setColour (theme::col::amberGlow);
-            g.fillRoundedRectangle (upperCoil.expanded (3.0f), 4.0f);
-            g.fillRoundedRectangle (lowerCoil.expanded (3.0f), 4.0f);
-        }
-
-        g.setColour (juce::Colour (0xff151518).withAlpha (alphaDim));
-        g.fillRoundedRectangle (upperCoil, 3.0f);
-        g.fillRoundedRectangle (lowerCoil, 3.0f);
-
-        g.setColour ((activeGlow ? theme::col::amberBright : juce::Colour (0xff484850)).withAlpha (alphaDim));
-        g.drawRoundedRectangle (upperCoil, 3.0f, activeGlow ? 1.5f : 1.0f);
-        g.drawRoundedRectangle (lowerCoil, 3.0f, activeGlow ? 1.5f : 1.0f);
+        drawBobbinShell (upperCoil, 2.8f, true);
+        drawBobbinShell (lowerCoil, 2.8f, true);
 
         for (int s = 0; s < 3; ++s)
-            drawPolePair (upperCoil.getCentreX(), m.stringY (s), 2.1f);
+        {
+            const float px = upperCoil.getCentreX();
+            const float sy = m.stringY (s, px);
+            drawPolePiece (px, sy - 2.1f, 1.40f);
+            drawPolePiece (px, sy + 2.1f, 1.40f);
+        }
         for (int s = 3; s < kNumStrings; ++s)
-            drawPolePair (lowerCoil.getCentreX(), m.stringY (s), 2.1f);
+        {
+            const float px = lowerCoil.getCentreX();
+            const float sy = m.stringY (s, px);
+            drawPolePiece (px, sy - 2.1f, 1.40f);
+            drawPolePiece (px, sy + 2.1f, 1.40f);
+        }
     }
     else if (type == PickupType::Humbucker)
     {
-        const juce::Rectangle<float> body (cx - 15.0f, topY, 30.0f, puH);
-        if (activeGlow)
-        {
-            g.setColour (theme::col::amberGlow);
-            g.fillRoundedRectangle (body.expanded (3.5f), 5.0f);
-        }
+        const juce::Rectangle<float> body (cx - 12.0f, topY - 1.0f, 24.0f, puH + 2.0f);
+        drawBobbinShell (body, 3.2f, false);
 
-        g.setColour (juce::Colour (0xff141417).withAlpha (alphaDim));
-        g.fillRoundedRectangle (body, 3.5f);
-        g.setColour ((activeGlow ? theme::col::amberBright : juce::Colour (0xff52525c)).withAlpha (alphaDim));
-        g.drawRoundedRectangle (body, 3.5f, activeGlow ? 1.6f : 1.1f);
+        // Orejas laterales triangulares estilo MM Humbucker (3 tornillos)
+        drawMiniPickupScrew (g, body.getX() + 3.2f, body.getY() + 3.5f, 1.6f);
+        drawMiniPickupScrew (g, body.getRight() - 3.2f, body.getY() + 3.5f, 1.6f);
+        drawMiniPickupScrew (g, body.getCentreX(), body.getBottom() - 3.2f, 1.6f);
 
         for (int s = 0; s < kNumStrings; ++s)
         {
-            const float sy = m.stringY (s);
-            g.setColour (theme::col::chromeLight.withAlpha (0.92f * alphaDim));
-            g.fillEllipse (cx - 9.0f, sy - 3.0f, 6.0f, 6.0f);
-            g.fillEllipse (cx + 3.0f, sy - 3.0f, 6.0f, 6.0f);
+            const float sy = m.stringY (s, cx);
+            drawPolePiece (cx - 5.0f, sy, 2.05f);
+            drawPolePiece (cx + 5.0f, sy, 2.05f);
         }
     }
     else
     {
         // Fender Jazz Bass Single-Coil
-        const juce::Rectangle<float> body (cx - 8.5f, topY, 17.0f, puH);
-        if (activeGlow)
-        {
-            g.setColour (theme::col::amberGlow);
-            g.fillRoundedRectangle (body.expanded (3.5f), 4.0f);
-        }
-
-        g.setColour (juce::Colour (0xff141417).withAlpha (alphaDim));
-        g.fillRoundedRectangle (body, 3.0f);
-        g.setColour ((activeGlow ? theme::col::amberBright : juce::Colour (0xff484852)).withAlpha (alphaDim));
-        g.drawRoundedRectangle (body, 3.0f, activeGlow ? 1.6f : 1.0f);
+        const juce::Rectangle<float> body (cx - 6.8f, topY, 13.6f, puH);
+        drawBobbinShell (body, 2.6f, true);
 
         for (int s = 0; s < kNumStrings; ++s)
-            drawPolePair (cx, m.stringY (s), 1.9f);
+        {
+            const float sy = m.stringY (s, cx);
+            drawPolePiece (cx, sy - 1.9f, 1.35f);
+            drawPolePiece (cx, sy + 1.9f, 1.35f);
+        }
     }
 
     // Pill flotante limpia solo al pasar el ratón o arrastrar la pastilla
     if (activeGlow)
     {
-        const float pillY = (tag == "NECK") ? (topY - 20.0f) : (botY + 5.0f);
+        const float pillY = (tag == "NECK") ? (topY - 22.0f) : (botY + 7.0f);
         const juce::Rectangle<float> pill (cx - 44.0f, pillY, 88.0f, 15.0f);
-        g.setColour (theme::col::panelInset.withAlpha (0.92f));
+        g.setColour (theme::col::panelInset.withAlpha (0.94f));
         g.fillRoundedRectangle (pill, 4.0f);
         g.setColour (theme::col::amber);
         g.drawRoundedRectangle (pill, 4.0f, 1.0f);
@@ -557,46 +470,113 @@ void BassHeroCanvas::drawPickup (juce::Graphics& g, const LayoutMetrics& m, floa
     }
 }
 
+void BassHeroCanvas::drawStrings (juce::Graphics& g, const LayoutMetrics& m, const EngineParams& ep) const
+{
+    const auto& vis = processor.getVisualState();
+    const float bridgeTailX = m.bassRect.getX() + 0.0425f * m.bassRect.getWidth();
+    const float ageWarmth = ep.stringAge * 0.18f;
+
+    for (int s = 0; s < kNumStrings; ++s)
+    {
+        const auto idx = static_cast<size_t> (s);
+        const float thick = 2.45f - 0.30f * static_cast<float> (s); // B0 (.130) -> G2 (.045)
+        const float env   = vis.stringEnv[idx].load (std::memory_order_relaxed);
+        const int   fret  = vis.stringFret[idx].load (std::memory_order_relaxed);
+
+        const float yTail   = m.saddleY[idx];
+        const float yBridge = m.saddleY[idx];
+        const float yNut    = m.nutY[idx];
+        const float yPost   = m.postY[idx];
+        const float xPost   = m.postX[idx];
+
+        // 1. Sombra suave proyectada sobre diapasón y pastillas
+        g.setColour (juce::Colours::black.withAlpha (0.48f));
+        g.drawLine (bridgeTailX, yTail + 1.8f, m.nutX, yNut + 1.8f, thick + 0.3f);
+        g.drawLine (m.nutX, yNut + 1.5f, xPost, yPost + 1.5f, thick * 0.85f);
+
+        // 2. Desenfoque realista de vibración entre el puente y el traste activo
+        if (env > 0.015f)
+        {
+            const float stopX = (fret > 0) ? m.fretX (fret) : m.nutX;
+            const float vibAmp = std::min (3.6f, env * (4.2f - 0.45f * static_cast<float> (s)));
+            const float dy = std::sin (animPhase + static_cast<float> (s) * 1.4f) * vibAmp;
+            const float midX = 0.5f * (m.bridgeX + stopX);
+            const float midY = m.stringY (s, midX);
+
+            juce::Path vib;
+            vib.startNewSubPath (m.bridgeX, yBridge);
+            vib.quadraticTo (midX, midY + dy, stopX, m.stringY (s, stopX));
+            g.setColour (theme::col::amberBright.withAlpha (std::min (0.55f, env * 0.72f)));
+            g.strokePath (vib, juce::PathStrokeType (thick + 1.1f));
+
+            juce::Path vibGhost;
+            vibGhost.startNewSubPath (m.bridgeX, yBridge);
+            vibGhost.quadraticTo (midX, midY - dy * 0.85f, stopX, m.stringY (s, stopX));
+            g.setColour (juce::Colour (0xffe8ecf0).withAlpha (std::min (0.38f, env * 0.45f)));
+            g.strokePath (vibGhost, juce::PathStrokeType (thick * 0.9f));
+        }
+
+        // 3. Tramo de puente -> cejuela -> clavija con núcleo metálico y brillo especular nickel-wound
+        const juce::Colour coreCol = juce::Colour (0xff6e737a).interpolatedWith (juce::Colour (0xff786b58), ageWarmth);
+        const juce::Colour shinCol = juce::Colour (0xffe7ebf0).interpolatedWith (juce::Colour (0xffd6c7b0), ageWarmth);
+
+        g.setColour (coreCol);
+        g.drawLine (bridgeTailX, yTail, m.bridgeX, yBridge, thick);
+        g.drawLine (m.bridgeX, yBridge, m.nutX, yNut, thick);
+        g.drawLine (m.nutX, yNut, xPost, yPost, thick * 0.88f);
+
+        // Brillo especular superior del entorchado metálico
+        const float hiOff = -thick * 0.22f;
+        g.setColour (shinCol.withAlpha (0.88f));
+        g.drawLine (bridgeTailX, yTail + hiOff, m.bridgeX, yBridge + hiOff, std::max (0.65f, thick * 0.44f));
+        g.drawLine (m.bridgeX, yBridge + hiOff, m.nutX, yNut + hiOff, std::max (0.65f, thick * 0.44f));
+        g.drawLine (m.nutX, yNut + hiOff, xPost, yPost + hiOff, std::max (0.55f, thick * 0.38f));
+
+        // Anillo de enrollado en el poste de afinación
+        g.setColour (coreCol.darker (0.25f));
+        g.drawEllipse (xPost - 3.6f, yPost - 3.6f, 7.2f, 7.2f, 1.3f);
+    }
+}
+
 void BassHeroCanvas::drawPluckCursor (juce::Graphics& g, const LayoutMetrics& m, float posMm,
                                       PlayStyle style, float scaleMm, bool activeGlow) const
 {
     const float cx   = m.mmToX (posMm, scaleMm);
-    const float topY = m.stringTopY - 14.0f;
-    const float botY = m.stringBotY + 14.0f;
+    const float topY = m.stringY (0, cx) - 12.0f;
+    const float botY = m.stringY (kNumStrings - 1, cx) + 12.0f;
 
     // Halo vertical translúcido sobre las 5 cuerdas
-    const float bandW = (style == PlayStyle::Pick) ? 10.0f : 18.0f;
-    g.setColour (theme::col::amber.withAlpha (activeGlow ? 0.28f : 0.14f));
+    const float bandW = (style == PlayStyle::Pick) ? 9.0f : 16.0f;
+    g.setColour (theme::col::amber.withAlpha (activeGlow ? 0.30f : 0.14f));
     g.fillRoundedRectangle (cx - bandW * 0.5f, topY, bandW, botY - topY, 4.0f);
 
     // Línea luminosa central
-    g.setColour (activeGlow ? theme::col::amberBright : theme::col::amber.withAlpha (0.85f));
-    g.drawLine (cx, topY, cx, botY, activeGlow ? 2.2f : 1.6f);
+    g.setColour (activeGlow ? theme::col::amberBright : theme::col::amber.withAlpha (0.88f));
+    g.drawLine (cx, topY, cx, botY, activeGlow ? 2.2f : 1.5f);
 
-    // Icono superior: Dedo (cápsula) o Púa (triángulo plectrum)
-    const float iconY = topY - 12.0f;
+    // Icono superior: Dedo (yemas) o Púa (plectrum)
+    const float iconY = topY - 11.0f;
     if (style == PlayStyle::Pick)
     {
         juce::Path pick;
-        pick.startNewSubPath (cx - 7.0f, iconY - 4.0f);
-        pick.quadraticTo (cx, iconY - 8.0f, cx + 7.0f, iconY - 4.0f);
-        pick.quadraticTo (cx + 6.0f, iconY + 4.0f, cx, iconY + 10.0f);
-        pick.quadraticTo (cx - 6.0f, iconY + 4.0f, cx - 7.0f, iconY - 4.0f);
+        pick.startNewSubPath (cx - 6.5f, iconY - 4.0f);
+        pick.quadraticTo (cx, iconY - 8.0f, cx + 6.5f, iconY - 4.0f);
+        pick.quadraticTo (cx + 5.5f, iconY + 4.0f, cx, iconY + 9.5f);
+        pick.quadraticTo (cx - 5.5f, iconY + 4.0f, cx - 6.5f, iconY - 4.0f);
         pick.closeSubPath();
         g.setColour (theme::col::amber);
         g.fillPath (pick);
         g.setColour (theme::col::amberBright);
-        g.strokePath (pick, juce::PathStrokeType (1.2f));
+        g.strokePath (pick, juce::PathStrokeType (1.1f));
     }
     else
     {
-        // Dos yemas estilizadas de dedo
         g.setColour (theme::col::amber);
-        g.fillRoundedRectangle (cx - 7.0f, iconY - 4.0f, 6.0f, 12.0f, 3.0f);
-        g.fillRoundedRectangle (cx + 1.0f, iconY - 2.0f, 6.0f, 11.0f, 3.0f);
+        g.fillRoundedRectangle (cx - 6.5f, iconY - 4.0f, 5.5f, 11.0f, 2.8f);
+        g.fillRoundedRectangle (cx + 1.0f, iconY - 2.0f, 5.5f, 10.0f, 2.8f);
         g.setColour (theme::col::amberBright);
-        g.drawRoundedRectangle (cx - 7.0f, iconY - 4.0f, 6.0f, 12.0f, 3.0f, 1.0f);
-        g.drawRoundedRectangle (cx + 1.0f, iconY - 2.0f, 6.0f, 11.0f, 3.0f, 1.0f);
+        g.drawRoundedRectangle (cx - 6.5f, iconY - 4.0f, 5.5f, 11.0f, 2.8f, 1.0f);
+        g.drawRoundedRectangle (cx + 1.0f, iconY - 2.0f, 5.5f, 10.0f, 2.8f, 1.0f);
     }
 
     // Pill flotante con mm al arrastrar o pasar el ratón
@@ -605,7 +585,7 @@ void BassHeroCanvas::drawPluckCursor (juce::Graphics& g, const LayoutMetrics& m,
         const juce::String txt = (style == PlayStyle::Pick ? "PICK " : "FINGER ")
                                + juce::String (juce::roundToInt (posMm)) + "mm";
         const juce::Rectangle<float> pill (cx - 42.0f, botY + 3.0f, 84.0f, 15.0f);
-        g.setColour (theme::col::panelInset.withAlpha (0.92f));
+        g.setColour (theme::col::panelInset.withAlpha (0.94f));
         g.fillRoundedRectangle (pill, 4.0f);
         g.setColour (theme::col::amber);
         g.drawRoundedRectangle (pill, 4.0f, 1.0f);
@@ -624,47 +604,20 @@ void BassHeroCanvas::paint (juce::Graphics& g)
     const auto ep = processor.readEngineParams();
     const float scaleMm = ep.scaleLengthMm();
 
-    // 1. Cuerpo del bajo Fender 3-Tone Sunburst
-    drawBassBody (g, m);
+    // 1. Fotografía fotorrealista del Fender Jazz Bass V 3-Tone Sunburst
+    drawBassPhoto (g, m);
 
-    // 2. Mástil de palisandro + pala de arce + trastes activos
-    drawNeckAndHeadstock (g, m, ep);
+    // 2. Serigrafía Don-Key V en la pala + LEDs ámbar en trastes activos
+    drawHeadstockDecalAndFretLights (g, m);
 
-    // 3. Pickups móviles (dibujados debajo de las cuerdas!)
+    // 3. Pastillas fotorrealistas móviles (debajo de las cuerdas)
     drawPickup (g, m, ep.pu1PosMm, ep.pu1Type, ep.pu1Vol, scaleMm,
                 dragTarget == DragTarget::Pu1 || hoverTarget == DragTarget::Pu1, "NECK");
     drawPickup (g, m, ep.pu2PosMm, ep.pu2Type, ep.pu2Vol, scaleMm,
                 dragTarget == DragTarget::Pu2 || hoverTarget == DragTarget::Pu2, "BRIDGE");
 
-    // 4. 5 Cuerdas entorchadas metálicas (B0 más gruesa arriba -> G2 más fina abajo)
-    const auto& vis = processor.getVisualState();
-    for (int s = 0; s < kNumStrings; ++s)
-    {
-        const float sy    = m.stringY (s);
-        const float thick = 2.8f - 0.38f * static_cast<float> (s);
-        const float env   = vis.stringEnv[static_cast<size_t> (s)].load (std::memory_order_relaxed);
-
-        // Sombra sutil de la cuerda
-        g.setColour (juce::Colours::black.withAlpha (0.42f));
-        g.drawLine (m.bridgeX - 10.0f, sy + 2.0f, m.nutX, sy + 2.0f, thick);
-
-        if (env > 0.015f)
-        {
-            // Desenfoque de vibración sinusoidal en tiempo real
-            const float vibAmp = std::min (4.5f, env * (5.2f - 0.55f * static_cast<float> (s)));
-            juce::Path vib;
-            vib.startNewSubPath (m.bridgeX - 10.0f, sy);
-            const float len = m.nutX - (m.bridgeX - 10.0f);
-            const float dy = std::sin (animPhase + static_cast<float> (s) * 1.4f) * vibAmp;
-            vib.quadraticTo (m.bridgeX + len * 0.45f, sy + dy, m.nutX, sy);
-            g.setColour (theme::col::amberBright.withAlpha (std::min (0.7f, env * 0.85f)));
-            g.strokePath (vib, juce::PathStrokeType (thick + 1.2f));
-        }
-
-        // Cuerda metálica entorchada
-        g.setColour (juce::Colour (0xffd9dce0).darker (0.04f * static_cast<float> (s)));
-        g.drawLine (m.bridgeX - 10.0f, sy, m.nutX, sy, thick);
-    }
+    // 4. 5 Cuerdas entorchadas metálicas del puente a las clavijas
+    drawStrings (g, m, ep);
 
     // 5. Cursor arrastrable de posición del dedo / púa sobre las cuerdas
     drawPluckCursor (g, m, ep.pluckPosMm, ep.playStyle, scaleMm,
@@ -672,7 +625,7 @@ void BassHeroCanvas::paint (juce::Graphics& g)
 
     // Indicación discreta en esquina inferior derecha del marco de madera
     g.setFont (theme::makeFont (9.5f, false));
-    g.setColour (theme::col::textStrong.withAlpha (0.62f));
+    g.setColour (theme::col::textStrong.withAlpha (0.64f));
     g.drawText ("DRAG PICKUPS OR FINGER/PICK  |  CLICK STRINGS TO AUDITION",
                 bounds.reduced (26.0f, 8.0f).removeFromBottom (14.0f),
                 juce::Justification::centredRight, false);
@@ -687,15 +640,14 @@ BassHeroCanvas::DragTarget BassHeroCanvas::hitTestHandle (juce::Point<float> pt,
     const float pu1X    = m.mmToX (ep.pu1PosMm, scaleMm);
     const float pu2X    = m.mmToX (ep.pu2PosMm, scaleMm);
 
-    const bool inYBand = (pt.y >= m.stringTopY - 28.0f && pt.y <= m.stringBotY + 26.0f);
-    if (! inYBand)
+    const float topBound = m.stringY (0, pt.x) - 26.0f;
+    const float botBound = m.stringY (kNumStrings - 1, pt.x) + 24.0f;
+    if (pt.y < topBound || pt.y > botBound)
         return DragTarget::None;
 
-    // Prioridad: icono superior del dedo/pick primero
-    if (pt.y <= m.stringTopY - 2.0f && std::abs (pt.x - pluckX) <= 16.0f)
+    if (pt.y <= m.stringY (0, pt.x) - 2.0f && std::abs (pt.x - pluckX) <= 16.0f)
         return DragTarget::Pluck;
 
-    // Pickups (zona central sobre el cuerpo)
     const float dPu1   = std::abs (pt.x - pu1X);
     const float dPu2   = std::abs (pt.x - pu2X);
     const float dPluck = std::abs (pt.x - pluckX);
@@ -730,7 +682,8 @@ void BassHeroCanvas::mouseMove (const juce::MouseEvent& e)
 
     if (hoverTarget != DragTarget::None)
         setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
-    else if (e.position.y >= m.stringTopY - 8.0f && e.position.y <= m.stringBotY + 8.0f
+    else if (e.position.y >= m.stringY (0, e.position.x) - 8.0f
+             && e.position.y <= m.stringY (kNumStrings - 1, e.position.x) + 8.0f
              && e.position.x >= m.bridgeX && e.position.x <= m.nutX)
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     else
@@ -761,27 +714,19 @@ void BassHeroCanvas::mouseDown (const juce::MouseEvent& e)
         if (auto* p = processor.getAPVTS().getParameter (param::pluckPos))
             p->beginChangeGesture();
     }
-    else if (e.position.y >= m.stringTopY - 12.0f && e.position.y <= m.stringBotY + 12.0f
+    else if (e.position.y >= m.stringY (0, e.position.x) - 12.0f
+             && e.position.y <= m.stringY (kNumStrings - 1, e.position.x) + 12.0f
              && e.position.x >= m.bridgeX && e.position.x <= m.nutX)
     {
-        // Clic directo sobre una cuerda para audicionar!
         int closestS = 0;
         float bestDy = 1.0e9f;
         for (int s = 0; s < kNumStrings; ++s)
         {
-            const float dy = std::abs (e.position.y - m.stringY (s));
+            const float dy = std::abs (e.position.y - m.stringY (s, e.position.x));
             if (dy < bestDy) { bestDy = dy; closestS = s; }
         }
 
-        int fret = 0;
-        if (e.position.x > m.neckJoinX)
-        {
-            // Calcular traste aproximado según posición en el mástil
-            const float distMm = m.xToMm (e.position.x, ep.scaleLengthMm());
-            const float ratio = std::clamp (distMm / ep.scaleLengthMm(), 0.25f, 1.0f);
-            fret = std::clamp (static_cast<int> (std::round (-12.0f * std::log2 (ratio))), 0, kMaxFrets);
-        }
-
+        const int fret = m.xToNearestFret (e.position.x);
         auditionMidi = kOpenStringMidi[static_cast<size_t> (closestS)] + fret;
         processor.triggerUiStringPluck (closestS, fret, 0.88f);
     }

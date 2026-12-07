@@ -18,6 +18,7 @@ class BassHeroCanvas : public juce::Component
 public:
     explicit BassHeroCanvas (DonKeyBassAudioProcessor& proc);
 
+    void resized() override;
     void paint (juce::Graphics& g) override;
     void mouseMove (const juce::MouseEvent& e) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -32,30 +33,44 @@ private:
 
     struct LayoutMetrics
     {
-        float bridgeX = 110.0f;
-        float nutX    = 790.0f;
+        juce::Rectangle<float> bassRect;
+        float bridgeX   = 110.0f;
+        float nutX      = 790.0f;
         float neckJoinX = 375.0f;
-        float stringTopY = 82.0f;
-        float stringBotY = 148.0f;
+        std::array<float, kNumStrings> saddleY {};
+        std::array<float, kNumStrings> nutY {};
+        std::array<float, kNumStrings> postX {};
+        std::array<float, kNumStrings> postY {};
+        std::array<float, kMaxFrets + 1> fretXs {};
 
         float mmToX (float mm, float scaleMm) const noexcept;
         float xToMm (float x, float scaleMm) const noexcept;
-        float stringY (int s) const noexcept;
+        float stringY (int s, float x) const noexcept;
+        float fretX (int fret) const noexcept;
+        int   xToNearestFret (float x) const noexcept;
     };
 
+    void rebuildScaledAssets();
     LayoutMetrics computeMetrics() const noexcept;
     DragTarget hitTestHandle (juce::Point<float> pt, const LayoutMetrics& m, const EngineParams& ep) const noexcept;
     void setParamWithGesture (const char* id, float plainVal, bool isBegin, bool isEnd);
 
     void drawWoodBackdrop (juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawBassBody (juce::Graphics& g, const LayoutMetrics& m) const;
-    void drawNeckAndHeadstock (juce::Graphics& g, const LayoutMetrics& m, const EngineParams& ep) const;
+    void drawBassPhoto (juce::Graphics& g, const LayoutMetrics& m) const;
+    void drawHeadstockDecalAndFretLights (juce::Graphics& g, const LayoutMetrics& m) const;
     void drawPickup (juce::Graphics& g, const LayoutMetrics& m, float posMm, PickupType type,
                      float vol, float scaleMm, bool activeGlow, const juce::String& tag) const;
+    void drawStrings (juce::Graphics& g, const LayoutMetrics& m, const EngineParams& ep) const;
     void drawPluckCursor (juce::Graphics& g, const LayoutMetrics& m, float posMm,
                           PlayStyle style, float scaleMm, bool activeGlow) const;
 
     DonKeyBassAudioProcessor& processor;
+    juce::Image bassSrcImg;
+    juce::Image woodSrcImg;
+    juce::Image cachedBassImg;
+    juce::Image cachedShadowImg;
+    juce::Rectangle<int> cachedBassBounds;
+
     DragTarget dragTarget  = DragTarget::None;
     DragTarget hoverTarget = DragTarget::None;
     int        auditionMidi = -1;
