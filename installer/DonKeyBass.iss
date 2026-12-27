@@ -21,9 +21,11 @@ AppId={{6D4A7379-444B-4253-91A2-EF0191820005}
 AppName=Don-Key Bass
 AppVersion={#AppVersion}
 AppVerName=Don-Key Bass {#AppVersion}
-AppPublisher=Manuel Camargo (Don-Key)
-DefaultDirName={commoncf64}\VST3
+AppPublisher=Don-Key Audio (Manuel Camargo)
+DefaultDirName={commonpf64}\Don-Key\Don-Key Bass
 DisableDirPage=yes
+DirExistsWarning=no
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 LicenseFile=..\LICENSE
@@ -37,6 +39,10 @@ PrivilegesRequired=admin
 WizardStyle=modern
 UninstallDisplayName=Don-Key Bass {#AppVersion} (VST3)
 UninstallFilesDir={commonpf64}\Don-Key\Don-Key Bass
+VersionInfoCompany=Don-Key Audio
+VersionInfoDescription=Instalador de Don-Key Bass
+VersionInfoProductName=Don-Key Bass
+VersionInfoProductVersion={#AppVersion}
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
