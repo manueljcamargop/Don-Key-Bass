@@ -124,6 +124,18 @@ jobs:
             installer/DonKeyBass.iss
           ls -lh dist
 
+      - name: Package Windows VST3 ZIP & SHA-256
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cmake = Get-Content CMakeLists.txt -Raw
+          if ($cmake -match 'project\(DonKeyBass VERSION ([0-9.]+)') { $version = $Matches[1] } else { throw "No version found in CMakeLists.txt" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $vst3Zip = "dist/Don-Key-Bass-$version-Windows-x64-VST3.zip"
+          Compress-Archive -Path "build/DonKeyBass_artefacts/Release/VST3/Don-Key Bass.vst3" -DestinationPath $vst3Zip -Force
+          $hash = (Get-FileHash -Path $vst3Zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $vst3Zip)" | Set-Content -NoNewline "$vst3Zip.sha256"
+
       - name: Paquete .deb (Linux x64)
         if: runner.os == 'Linux'
         run: |
@@ -144,6 +156,8 @@ jobs:
           path: |
             dist/*.pkg
             dist/*.exe
+            dist/*.zip
+            dist/*.sha256
             dist/*.deb
 
   release:
@@ -162,6 +176,8 @@ jobs:
           mkdir -p release-files
           cp artifacts/Don-Key-Bass-macOS-Installer/*.pkg release-files/
           cp artifacts/Don-Key-Bass-Windows-x64-Installer/*.exe release-files/
+          cp artifacts/Don-Key-Bass-Windows-x64-Installer/*.zip release-files/ || true
+          cp artifacts/Don-Key-Bass-Windows-x64-Installer/*.sha256 release-files/ || true
           cp artifacts/Don-Key-Bass-Linux-x64-Installer/*.deb release-files/
           (cd Resources && zip -r "$GITHUB_WORKSPACE/release-files/Don-Key-Bass-MIDI-Patterns-12-Genres.zip" MIDI)
           ls -lh release-files
