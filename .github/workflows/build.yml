@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/${{ matrix.pluginval_zip }}"
-          unzip -oq pv.zip
+          if [ "$RUNNER_OS" = "Windows" ]; then powershell -NoProfile -Command "Expand-Archive -Path pv.zip -DestinationPath . -Force"; else unzip -oq pv.zip; fi
           ${{ matrix.pluginval }} --strictness-level 10 --skip-gui-tests --timeout-ms 600000 \
             --validate "build/DonKeyBass_artefacts/Release/VST3/Don-Key Bass.vst3"
 
